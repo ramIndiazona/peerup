@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:peerup/features/tongue/data/tongue_twister_repository.dart';
 
 import 'app.dart';
 import 'core/auth/auth_repository.dart';
@@ -22,6 +23,9 @@ import 'features/ai/bloc/ai_catalog_cubit.dart';
 import 'features/ai/bloc/ai_session_cubit.dart';
 import 'features/auth/bloc/auth_cubit.dart';
 import 'features/call/cubit/call_cubit.dart';
+import 'features/chat/chat_repository.dart';
+import 'features/friends/bloc/friends_cubit.dart';
+import 'features/friends/friends_repository.dart';
 import 'features/live/cubit/live_cubit.dart';
 import 'features/matchmaking/cubit/matchmaking_cubit.dart';
 import 'features/notifications/bloc/notifications_cubit.dart';
@@ -30,6 +34,9 @@ import 'features/premium/bloc/premium_cubit.dart';
 import 'features/premium/subscription_repository.dart';
 import 'features/profile/bloc/profile_cubit.dart';
 import 'features/profile/profile_repository.dart';
+import 'features/tongue/bloc/tongue_twister_bloc.dart';
+import 'features/tongue/bloc/tongue_twister_event.dart';
+import 'features/tongue/bloc/tongue_twister_state.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -63,6 +70,8 @@ void main() {
   );
   final notificationsRepository = NotificationsRepository(apiClient);
   final subscriptionRepository = SubscriptionRepository(apiClient);
+  final friendsRepository = FriendsRepository(apiClient);
+  final chatRepository = ChatRepository(apiClient);
 
   final authCubit = AuthCubit(auth: authService);
   final themeCubit = ThemeCubit();
@@ -70,6 +79,7 @@ void main() {
   final matchmakingCubit = MatchmakingCubit(service: matchmakingService);
   final callCubit = CallCubit(call: callService);
   final router = AppRouter(authCubit: authCubit).router;
+  final tongueTwisterRepository = TongueTwisterRepository(apiClient);
 
   runApp(
     MultiRepositoryProvider(
@@ -86,6 +96,9 @@ void main() {
         RepositoryProvider<LivePresenceRepository>.value(
           value: livePresenceRepository,
         ),
+        RepositoryProvider<TongueTwisterRepository>.value(
+          value: tongueTwisterRepository,
+        ),
         RepositoryProvider<LivePresenceService>.value(
           value: livePresenceService,
         ),
@@ -98,6 +111,8 @@ void main() {
         RepositoryProvider<NotificationsRepository>.value(
           value: notificationsRepository,
         ),
+        RepositoryProvider<FriendsRepository>.value(value: friendsRepository),
+        RepositoryProvider<ChatRepository>.value(value: chatRepository),
         RepositoryProvider<SubscriptionRepository>.value(
           value: subscriptionRepository,
         ),
@@ -115,10 +130,28 @@ void main() {
           BlocProvider(create: (_) => AISessionCubit(repo: aiRepository)),
           BlocProvider(create: (_) => AICatalogCubit(repo: aiRepository)),
           BlocProvider(
-            create: (_) => NotificationsCubit(repo: notificationsRepository),
+            create:
+                (_) => NotificationsCubit(
+                  repo: notificationsRepository,
+                  socket: realtime,
+                ),
+          ),
+          BlocProvider(
+            create:
+                (_) => FriendsCubit(
+                  repo: friendsRepository,
+                  socket: realtime,
+                  currentUserId: () => authCubit.state.user?.id,
+                ),
           ),
           BlocProvider(
             create: (_) => PremiumCubit(repo: subscriptionRepository),
+          ),
+          BlocProvider<TongueTwisterBloc>(
+            create:
+                (context) =>
+                    TongueTwisterBloc(context.read<TongueTwisterRepository>())
+                      ..add(FetchTongueTwisters()),
           ),
         ],
         child: PeerUpApp(

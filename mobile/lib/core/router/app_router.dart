@@ -6,6 +6,7 @@ import 'package:peerup/features/ai/bloc/ai_feedback_cubit.dart';
 import 'package:peerup/features/auth/bloc/auth_cubit.dart';
 import 'package:peerup/features/profile/bloc/public_profile_cubit.dart';
 import 'package:peerup/features/profile/profile_repository.dart';
+import 'package:peerup/features/tongue/tongue_twister_practice_page.dart';
 
 import '../../features/ai/presentation/ai_chat_screen.dart';
 import '../../features/ai/presentation/ai_feedback_screen.dart';
@@ -15,16 +16,25 @@ import '../../features/auth/presentation/register_screen.dart';
 import '../../features/auth/presentation/splash_screen.dart';
 import '../../features/call/call_end_screen.dart';
 import '../../features/call/call_page.dart';
+import '../../features/chat/bloc/chat_cubit.dart';
+import '../../features/chat/chat_repository.dart';
+import '../../features/chat/presentation/chat_screen.dart';
+import '../../features/friends/presentation/friends_screen.dart';
 import '../../features/home/presentation/home_shell.dart';
 import '../../features/home/presentation/match_home_screen.dart';
 import '../../features/searching/searching_page.dart';
 import '../../features/notifications/presentation/notifications_screen.dart';
+import '../../models/friend.dart';
+import '../realtime/realtime_socket_service.dart';
 import '../../features/onboarding/onboarding_screen.dart';
 import '../../features/premium/presentation/premium_screen.dart';
+import '../../features/premium/subscription_repository.dart';
 import '../../features/profile/presentation/edit_profile_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/profile/presentation/public_profile_screen.dart';
 import '../../features/settings/settings_screen.dart';
+import '../../features/subscription/bloc/subscription_bloc.dart';
+import '../../features/subscription/presentation/subscription_screen.dart';
 import '../config/app_routes.dart';
 
 class AppRouter {
@@ -55,24 +65,18 @@ class AppRouter {
           return AppRoutes.splash;
         }
 
-     
-        if (status == AuthStatus.loggedOut) 
-        {
-  
+        if (status == AuthStatus.loggedOut) {
           if (location == AppRoutes.login || location == AppRoutes.register) {
             return null;
           }
           return AppRoutes.login;
         }
 
-        
         final needsOnboarding = auth.user?.onboardingCompleted != true;
 
-      
         if (location == AppRoutes.splash ||
             location == AppRoutes.login ||
-            location == AppRoutes.register) 
-            {
+            location == AppRoutes.register) {
           if (needsOnboarding) {
             return AppRoutes.onboarding;
           }
@@ -171,13 +175,24 @@ class AppRouter {
             // ------------------------------------------------
             // AI
             // ------------------------------------------------
+            // StatefulShellBranch(
+            //   routes: [
+            //     GoRoute(
+            //       path: AppRoutes.homeAi,
+            //       name: 'homeAi',
+            //       builder: (context, state) {
+            //         return const AIModesScreen();
+            //       },
+            //     ),
+            //   ],
+            // ),
             StatefulShellBranch(
               routes: [
                 GoRoute(
-                  path: AppRoutes.homeAi,
-                  name: 'homeAi',
+                  path: AppRoutes.tongueTwisters,
+                  name: 'tongueTwisters',
                   builder: (context, state) {
-                    return const AIModesScreen();
+                    return const TongueTwisterPracticePage();
                   },
                 ),
               ],
@@ -264,6 +279,23 @@ class AppRouter {
         ),
 
         // --------------------------------------------------
+        // SUBSCRIPTION (Razorpay Premium purchase flow)
+        // --------------------------------------------------
+        GoRoute(
+          path: AppRoutes.subscription,
+          name: 'subscription',
+          builder: (context, state) {
+            return BlocProvider(
+              create:
+                  (_) => SubscriptionBloc(
+                    repo: context.read<SubscriptionRepository>(),
+                  ),
+              child: const SubscriptionScreen(),
+            );
+          },
+        ),
+
+        // --------------------------------------------------
         // NOTIFICATIONS
         // --------------------------------------------------
         GoRoute(
@@ -271,6 +303,39 @@ class AppRouter {
           name: 'notifications',
           builder: (context, state) {
             return const NotificationsScreen();
+          },
+        ),
+
+        // --------------------------------------------------
+        // FRIENDS (Messages)
+        // --------------------------------------------------
+        GoRoute(
+          path: AppRoutes.friends,
+          name: 'friends',
+          builder: (context, state) {
+            return const FriendsScreen();
+          },
+        ),
+
+        // --------------------------------------------------
+        // CHAT (one-to-one with a friend)
+        // --------------------------------------------------
+        GoRoute(
+          path: AppRoutes.chat,
+          name: 'chat',
+          builder: (context, state) {
+            final friendId = state.pathParameters['friendId'] ?? '';
+            final friend = state.extra is Friend ? state.extra as Friend : null;
+            return BlocProvider(
+              create:
+                  (_) => ChatCubit(
+                    repo: context.read<ChatRepository>(),
+                    friendId: friendId,
+                    socket: context.read<RealtimeSocketService>(),
+                    currentUserId: authCubit.state.user?.id,
+                  ),
+              child: ChatScreen(friendId: friendId, friend: friend),
+            );
           },
         ),
 

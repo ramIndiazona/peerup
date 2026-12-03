@@ -19,8 +19,10 @@ dependencies:
   intl: ^0.20.2
   cached_network_image: ^3.4.1
   speech_to_text: ^7.0.0
-  flutter_tts: ^4.2.3
+  flutter_tts:
   google_fonts: ^6.2.1
+  rive: ^0.14.11
+  razorpay_flutter: ^1.4.7
 
 dev_dependencies:
   flutter_test:
@@ -32,4 +34,5 @@ flutter:
   assets:
     - assets/
     - assets/avatars/
+
    
