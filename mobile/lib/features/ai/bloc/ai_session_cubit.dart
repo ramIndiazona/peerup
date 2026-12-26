@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../core/network/api_exception.dart';
 import '../../../models/ai.dart';
 import '../ai_repository.dart';
 
@@ -57,47 +58,56 @@ class AISessionCubit extends Cubit<AISessionControllerState> {
     String? scenario,
     List<AICharacter> characters = const [],
   }) async {
-    final result = await _repo.startSession(
-      characterId: characterId,
-      scenario: scenario,
-    );
-    AICharacter? character;
-    for (final c in characters) {
-      if (c.id == result.session.characterId) {
-        character = c;
-        break;
+    try {
+      final result = await _repo.startSession(
+        characterId: characterId,
+        scenario: scenario,
+      );
+      AICharacter? character;
+      for (final c in characters) {
+        if (c.id == result.session.characterId) {
+          character = c;
+          break;
+        }
       }
+      final shown =
+          result.session.transcript.isEmpty && !result.resumed
+              ? [
+                  if (result.session.characterId != null)
+                    ChatMessage(
+                      sender: 'assistant',
+                      text:
+                          'Hi! I\'m ${character?.name ?? 'your partner'}. Let\'s '
+                          'practice ${character?.scenario ?? 'conversation'} '
+                          'together. How are you today?',
+                    ),
+                ]
+              : result.session.transcript
+                  .map((t) {
+                    final map = t is Map ? t : null;
+                    if (map == null) return null;
+                    return ChatMessage(
+                      sender: map['role'] as String? ?? 'assistant',
+                      text: map['content'] as String? ?? '',
+                    );
+                  })
+                  .whereType<ChatMessage>()
+                  .toList();
+      emit(
+        AISessionControllerState(
+          sessionId: result.session.id,
+          messages: shown,
+          busy: false,
+        ),
+      );
+    } on ApiException catch (e) {
+      // PREMIUM_REQUIRED is handled centrally by the Dio interceptor, which
+      // navigates to /premium. Do not surface it as a technical error here.
+      if (e.isPremiumRequired) return;
+      emit(state.copyWith(busy: false, error: e.message));
+    } catch (e) {
+      emit(state.copyWith(busy: false, error: e.toString()));
     }
-    final shown =
-        result.session.transcript.isEmpty && !result.resumed
-            ? [
-              if (result.session.characterId != null)
-                ChatMessage(
-                  sender: 'assistant',
-                  text:
-                      'Hi! I\'m ${character?.name ?? 'your partner'}. Let\'s '
-                      'practice ${character?.scenario ?? 'conversation'} '
-                      'together. How are you today?',
-                ),
-            ]
-            : result.session.transcript
-                .map((t) {
-                  final map = t is Map ? t : null;
-                  if (map == null) return null;
-                  return ChatMessage(
-                    sender: map['role'] as String? ?? 'assistant',
-                    text: map['content'] as String? ?? '',
-                  );
-                })
-                .whereType<ChatMessage>()
-                .toList();
-    emit(
-      AISessionControllerState(
-        sessionId: result.session.id,
-        messages: shown,
-        busy: false,
-      ),
-    );
   }
 
   Future<void> send(String text) async {
@@ -124,8 +134,12 @@ class AISessionCubit extends Cubit<AISessionControllerState> {
           busy: false,
         ),
       );
+    } on ApiException catch (e) {
+      // PREMIUM_REQUIRED is handled centrally by the Dio interceptor.
+      if (e.isPremiumRequired) return;
+      emit(state.copyWith(busy: false, error: e.message));
     } catch (e) {
-      emit(state.copyWith(busy: false, error: '$e'));
+      emit(state.copyWith(busy: false, error: e.toString()));
     }
   }
 

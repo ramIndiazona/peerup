@@ -13,7 +13,7 @@ export class ConversationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtimeEvents: RealtimeEventsService,
-  ) {}
+  ) { }
 
   /**
    * Normalize IDs so user A and user B always use
@@ -80,8 +80,206 @@ export class ConversationsService {
   }
 
   /**
-   * Create a conversation or return the existing one.
+ * Mark one incoming message as delivered to the recipient.
+ * Only the recipient can acknowledge delivery.
+ */
+  async markMessageDelivered(
+    userId: string,
+    messageId: string,
+  ) {
+    const message = await this.prisma.message.findUnique({
+      where: { id: messageId },
+      select: {
+        id: true,
+        conversationId: true,
+        senderId: true,
+        deliveredAt: true,
+        readAt: true,
+        conversation: {
+          select: {
+            userAId: true,
+            userBId: true,
+          },
+        },
+      },
+    });
+
+    if (!message) {
+      throw new NotFoundException('Message not found.');
+    }
+
+    const { userAId, userBId } = message.conversation;
+
+    // Verify that the authenticated user belongs to this conversation.
+    if (userAId !== userId && userBId !== userId) {
+      throw new ForbiddenException(
+        'You cannot acknowledge this message.',
+      );
+    }
+
+    // A sender cannot acknowledge their own message as delivered.
+    if (message.senderId === userId) {
+      throw new ForbiddenException(
+        'You cannot acknowledge your own message.',
+      );
+    }
+
+    const now = new Date();
+
+    // Idempotent: do not overwrite an existing delivery timestamp.
+    if (!message.deliveredAt) {
+      await this.prisma.message.updateMany({
+        where: {
+          id: messageId,
+          deliveredAt: null,
+        },
+        data: {
+          deliveredAt: now,
+        },
+      });
+    }
+
+    const updatedMessage = await this.prisma.message.findUnique({
+      where: { id: messageId },
+      select: {
+        id: true,
+        conversationId: true,
+        senderId: true,
+        deliveredAt: true,
+        readAt: true,
+      },
+    });
+
+    if (!updatedMessage) {
+      throw new NotFoundException('Message not found.');
+    }
+
+    // Notify the original sender.
+    await this.realtimeEvents.sendToUser(
+      message.senderId,
+      'MESSAGE_RECEIPT',
+      {
+        messageId: updatedMessage.id,
+        conversationId: updatedMessage.conversationId,
+        status: updatedMessage.readAt ? 'READ' : 'DELIVERED',
+        deliveredAt: updatedMessage.deliveredAt?.toISOString() ?? null,
+        readAt: updatedMessage.readAt?.toISOString() ?? null,
+      },
+    );
+
+    return {
+      success: true,
+      messageId: updatedMessage.id,
+      status: updatedMessage.readAt ? 'READ' : 'DELIVERED',
+      deliveredAt: updatedMessage.deliveredAt,
+      readAt: updatedMessage.readAt,
+    };
+  }
+
+  /**
+   * Mark all incoming unread messages in a conversation as read.
+   * Only the authenticated recipient can mark these messages as read.
    */
+  async markConversationAsRead(
+    userId: string,
+    conversationId: string,
+  ) {
+    const conversation = await this.prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: {
+        id: true,
+        userAId: true,
+        userBId: true,
+      },
+    });
+
+    if (!conversation) {
+      throw new NotFoundException('Conversation not found.');
+    }
+
+    if (
+      conversation.userAId !== userId &&
+      conversation.userBId !== userId
+    ) {
+      throw new ForbiddenException(
+        'You do not have access to this conversation.',
+      );
+    }
+
+    const friendId =
+      conversation.userAId === userId
+        ? conversation.userBId
+        : conversation.userAId;
+
+    const now = new Date();
+
+    // Find only incoming messages that have not yet been read.
+    const unreadMessages = await this.prisma.message.findMany({
+      where: {
+        conversationId,
+        senderId: friendId,
+        readAt: null,
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (unreadMessages.length === 0) {
+      return {
+        success: true,
+        updatedCount: 0,
+        messageIds: [],
+      };
+    }
+
+    const messageIds = unreadMessages.map((message) => message.id);
+
+    // A read message must also be considered delivered.
+    await this.prisma.message.updateMany({
+      where: {
+        id: { in: messageIds },
+        deliveredAt: null,
+      },
+      data: {
+        deliveredAt: now,
+      },
+    });
+
+    // Set readAt only once.
+    const result = await this.prisma.message.updateMany({
+      where: {
+        id: { in: messageIds },
+        readAt: null,
+      },
+      data: {
+        readAt: now,
+      },
+    });
+
+    // Notify the original sender.
+    if (result.count > 0) {
+      await this.realtimeEvents.sendToUser(
+        friendId,
+        'MESSAGE_RECEIPT',
+        {
+          conversationId,
+          messageIds,
+          status: 'READ',
+          readAt: now.toISOString(),
+        },
+      );
+    }
+
+    return {
+      success: true,
+      updatedCount: result.count,
+      messageIds,
+      readAt: now,
+    };
+  }
+
+
   async createConversation(userId: string, friendId: string) {
     await this.ensureCanChat(userId, friendId);
 
@@ -271,6 +469,7 @@ export class ConversationsService {
             messageType: true,
             createdAt: true,
             readAt: true,
+            deliveredAt: true,
           },
         });
 

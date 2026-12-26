@@ -9,6 +9,7 @@ class ProfileAvatars {
     'avatar_04',
     'avatar_05',
     'avatar_06',
+        'avatar_07',
   ];
 
   static String? assetPath(String? id) =>

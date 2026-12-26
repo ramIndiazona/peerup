@@ -50,7 +50,7 @@ class _PeerUpAppState extends State<PeerUpApp> {
         child: BlocBuilder<ThemeCubit, AppThemeMode>(
           builder: (context, mode) {
             return MaterialApp.router(
-              title: 'PeerUp',
+              title: 'Pevora',
               debugShowCheckedModeBanner: false,
               theme: buildLightTheme(),
               darkTheme: buildDarkTheme(),

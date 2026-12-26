@@ -7,8 +7,15 @@ import '../config/app_config.dart';
 import 'api_exception.dart';
 import 'logging_interceptor.dart';
 
+/// Callback invoked when the backend returns `PREMIUM_REQUIRED` (HTTP 403).
+///
+/// Used to navigate the user to the subscription screen centrally, so every
+/// API client and BLoC benefits from the same behavior without duplicating
+/// navigation logic.
+typedef PremiumRequiredHandler = Future<void> Function();
+
 class ApiClient {
-  ApiClient({required this.tokens}) {
+  ApiClient({required this.tokens, this.onPremiumRequired}) {
     _dio = Dio(
       BaseOptions(
         baseUrl: AppConfig.apiRoot,
@@ -57,6 +64,16 @@ class ApiClient {
               }
             }
           }
+
+          // Centralized PREMIUM_REQUIRED handling: navigate to /premium once,
+          // then let the error propagate so BLoCs can suppress error display.
+          if (error.response != null) {
+            final data = error.response?.data;
+            if (data is Map && data['code'] == 'PREMIUM_REQUIRED') {
+              onPremiumRequired?.call();
+            }
+          }
+
           handler.next(error);
         },
       ),
@@ -65,6 +82,11 @@ class ApiClient {
 
   late final Dio _dio;
   final TokenManager tokens;
+
+  /// Optional handler invoked when a `PREMIUM_REQUIRED` error is detected.
+  ///
+  /// Wired in [main.dart] to [PremiumAccessGuard.navigateToPremium].
+  PremiumRequiredHandler? onPremiumRequired;
 
   Future<dynamic> get(
     String path, {

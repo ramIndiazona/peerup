@@ -3,9 +3,10 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/config/app_routes.dart';
+import '../../../core/network/api_exception.dart';
+import '../../../core/subscription/premium_access_guard.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/async_content.dart';
-import '../../../features/premium/bloc/premium_cubit.dart';
 import '../../../models/ai.dart';
 import '../bloc/ai_catalog_cubit.dart';
 import '../bloc/ai_session_cubit.dart';
@@ -36,28 +37,17 @@ class _AIModesScreenState extends State<AIModesScreen> {
     String? characterId,
     String? scenario,
   }) async {
+    // Centralized Premium guard: free users are redirected to /premium
+    // before any AI session can be started.
+    final granted = await context.read<PremiumAccessGuard>().requirePremium(
+      context,
+      onGranted: () {},
+      message: 'A Premium subscription is required to start AI practice.',
+    );
+    if (!granted || !context.mounted) return;
+
     try {
       final characters = context.read<AICatalogCubit>().state.characters.value;
-
-      // Premium characters are a restricted feature: gate them behind an
-      // active subscription and offer the subscription screen otherwise.
-      if (characterId != null) {
-        AICharacter? character;
-        for (final c in (characters ?? const [])) {
-          if (c.id == characterId) {
-            character = c;
-            break;
-          }
-        }
-        if (character != null && character.isPremium) {
-          final status = context.read<PremiumCubit>().state.status.value;
-          if (status == null || !status.isPremiumActive) {
-            if (!context.mounted) return;
-            context.push(AppRoutes.subscription);
-            return;
-          }
-        }
-      }
 
       await context.read<AISessionCubit>().start(
         characterId: characterId,
@@ -66,7 +56,13 @@ class _AIModesScreenState extends State<AIModesScreen> {
       );
       if (!context.mounted) return;
       context.push(AppRoutes.aiChat);
-    } on Exception catch (e) {
+    } on ApiException catch (e) {
+      // PREMIUM_REQUIRED is handled centrally by the Dio interceptor, which
+      // navigates to /premium. Do not show a duplicate error message.
+      if (e.isPremiumRequired) return;
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
     }

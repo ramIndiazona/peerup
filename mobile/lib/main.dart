@@ -37,18 +37,37 @@ import 'features/profile/profile_repository.dart';
 import 'features/tongue/bloc/tongue_twister_bloc.dart';
 import 'features/tongue/bloc/tongue_twister_event.dart';
 import 'features/tongue/bloc/tongue_twister_state.dart';
+import 'core/subscription/premium_access_guard.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
   final tokens = TokenStorage();
   final tokenManager = TokenManager(storage: tokens);
+
+  // Create the API client first; the Premium-required callback is wired up
+  // after the PremiumAccessGuard and router exist (below) to avoid a circular
+  // dependency: apiClient → onPremiumRequired → premiumAccessGuard →
+  // subscriptionRepository → apiClient.
   final apiClient = ApiClient(tokens: tokenManager);
-  final realtime = RealtimeSocketService(tokens: tokenManager);
-  final webRtc = WebRtcService();
 
   final authRepository = AuthRepository(apiClient);
   final authService = AuthService(repo: authRepository, tokens: tokenManager);
+  final authCubit = AuthCubit(auth: authService);
+  final router = AppRouter(authCubit: authCubit).router;
+
+  final subscriptionRepository = SubscriptionRepository(apiClient);
+  final premiumAccessGuard = PremiumAccessGuard(
+    subscriptionRepository: subscriptionRepository,
+    pushToPremium: (String path, {Object? extra}) => router.push(path, extra: extra),
+  );
+
+  // Wire the centralized PREMIUM_REQUIRED handler now that the guard exists.
+  apiClient.onPremiumRequired = () => premiumAccessGuard.navigateToPremium();
+
+  final realtime = RealtimeSocketService(tokens: tokenManager);
+  final webRtc = WebRtcService();
+
   final profileRepository = ProfileRepository(apiClient);
   final aiRepository = AIRepository(apiClient);
   final livePresenceRepository = LivePresenceRepository(apiClient);
@@ -69,16 +88,13 @@ void main() {
     webRtc: webRtc,
   );
   final notificationsRepository = NotificationsRepository(apiClient);
-  final subscriptionRepository = SubscriptionRepository(apiClient);
   final friendsRepository = FriendsRepository(apiClient);
   final chatRepository = ChatRepository(apiClient);
 
-  final authCubit = AuthCubit(auth: authService);
   final themeCubit = ThemeCubit();
   final liveCubit = LiveCubit(service: livePresenceService);
   final matchmakingCubit = MatchmakingCubit(service: matchmakingService);
   final callCubit = CallCubit(call: callService);
-  final router = AppRouter(authCubit: authCubit).router;
   final tongueTwisterRepository = TongueTwisterRepository(apiClient);
 
   runApp(
@@ -116,6 +132,7 @@ void main() {
         RepositoryProvider<SubscriptionRepository>.value(
           value: subscriptionRepository,
         ),
+        RepositoryProvider<PremiumAccessGuard>.value(value: premiumAccessGuard),
       ],
       child: MultiBlocProvider(
         providers: [

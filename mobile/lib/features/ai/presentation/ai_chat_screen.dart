@@ -506,9 +506,6 @@ class _AIChatScreenState extends State<AIChatScreen> {
     if (_ended) return;
 
     _ended = true;
-
-    // Stop AI voice when ending the session.
-
     await _tts.stop();
 
     final sessionId = context.read<AISessionCubit>().state.sessionId;
@@ -517,11 +514,13 @@ class _AIChatScreenState extends State<AIChatScreen> {
 
     if (!mounted) return;
 
-    if (sessionId != null) {
+    if (sessionId != null) 
+    {
       context.pushReplacement(
         AppRoutes.aiFeedback.replaceFirst(':sessionId', sessionId),
       );
-    } else {
+    } else 
+    {
       context.pushReplacement(AppRoutes.homeAi);
     }
   }

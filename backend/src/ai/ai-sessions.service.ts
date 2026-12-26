@@ -3,6 +3,7 @@ import { AISessionStatus, UsageKind, SubscriptionPlan } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { notFound, conflict, forbidden } from '../common/errors/api.exception';
 import { UsageService } from '../subscriptions/usage.service';
+import { SubscriptionService } from '../subscriptions/subscriptions.service';
 import {
   LLMService,
   LLM_SERVICE,
@@ -33,6 +34,7 @@ export class AISessionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly usage: UsageService,
+    private readonly subscriptions: SubscriptionService,
     private readonly moderation: ModerationService,
     private readonly characters: AICharactersService,
     private readonly feedbackService: AIFeedbackService,
@@ -177,12 +179,8 @@ export class AISessionsService {
       scenario?: string;
     },
   ) {
-    const plan = await this.usage.getPlan(userId);
-
-    if (plan !== SubscriptionPlan.PREMIUM) {
-      // Free users are also allowed to start sessions.
-      // Usage limits are enforced while messaging.
-    }
+    // Require an active Premium subscription before starting any AI session.
+    await this.subscriptions.assertPremium(userId);
 
     const characters =
       await this.characters.list();
@@ -336,6 +334,9 @@ export class AISessionsService {
         'AI session not found',
       );
     }
+
+    // Require an active Premium subscription to send AI messages.
+    await this.subscriptions.assertPremium(userId);
 
     if (session.status !== AISessionStatus.ACTIVE) {
       throw conflict(
@@ -499,6 +500,9 @@ Do not break character or mention being an AI helper unless asked.`;
   }
 
   async feedback(userId: string, sessionId: string): Promise<unknown> {
+    // Require an active Premium subscription to request AI feedback.
+    await this.subscriptions.assertPremium(userId);
+
     const session = await this.prisma.aISession.findFirst({
       where: { id: sessionId, userId },
     });

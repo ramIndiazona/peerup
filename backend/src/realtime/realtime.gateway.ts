@@ -55,6 +55,24 @@ export class RealtimeGateway
   private readonly authenticatedSockets =
     new Set<string>();
 
+  /**
+   * In-memory typing state, keyed by conversation id.
+   *
+   * Conversations are one-to-one, so each entry stores who is typing and
+   * which participant should be notified. Nothing is written to PostgreSQL;
+   * entries expire after [TYPING_TTL_MS] so a lost CHAT_STOP_TYPING cannot
+   * leave a recipient stuck seeing "Typing…".
+   */
+  private static readonly TYPING_TTL_MS = 5000;
+
+  /**
+   * conversationId -> { senderId, recipientId, timer }.
+   */
+  private readonly typing = new Map<
+    string,
+    { senderId: string; recipientId: string; timer: NodeJS.Timeout }
+  >();
+
   constructor(
     private readonly events: RealtimeEventsService,
     private readonly tokens: TokenService,
@@ -414,6 +432,10 @@ export class RealtimeGateway
     if (!userId) {
       return;
     }
+
+    // Clear any typing state owned by this socket's user so recipients are
+    // not left seeing "Typing…" after a disconnect.
+    this.clearTypingForUser(userId);
 
     this.logger.log(
       `[WS] DISCONNECTED ` +
@@ -988,6 +1010,175 @@ export class RealtimeGateway
         socket,
         error,
       );
+    }
+  }
+
+  // ============================================================
+  // CHAT TYPING
+  // ============================================================
+
+  @SubscribeMessage("CHAT_TYPING")
+  async onChatTyping(
+    socket: Socket,
+    payload?: {
+      conversationId?: string;
+    },
+  ): Promise<void> {
+    try {
+      // senderId comes from the authenticated socket, never from the client.
+      const senderId = this.requireUser(socket);
+
+      const conversationId = payload?.conversationId;
+      if (!conversationId) {
+        throw new ApiException(
+          "INVALID_TYPING",
+          "conversationId is required",
+          400,
+        );
+      }
+
+      const conversation =
+        await this.prisma.conversation.findUnique({
+          where: { id: conversationId },
+          select: {
+            id: true,
+            userAId: true,
+            userBId: true,
+          },
+        });
+
+      if (!conversation) {
+        throw new ApiException(
+          "CONVERSATION_NOT_FOUND",
+          "Conversation not found.",
+          404,
+        );
+      }
+
+      // Verify the sender is a participant in the conversation.
+      if (
+        conversation.userAId !== senderId &&
+        conversation.userBId !== senderId
+      ) {
+        throw new ApiException(
+          "FORBIDDEN",
+          "You are not a participant in this conversation.",
+          403,
+        );
+      }
+
+      // Resolve the other participant; never trust a client-supplied recipientId.
+      const recipientId =
+        conversation.userAId === senderId
+          ? conversation.userBId
+          : conversation.userAId;
+
+      this.startTyping(conversationId, senderId, recipientId);
+
+      this.logger.log(
+        `[CHAT TYPING] conversation=${conversationId} ` +
+          `sender=${senderId} recipient=${recipientId}`,
+      );
+    } catch (error) {
+      this.error(socket, error);
+    }
+  }
+
+  @SubscribeMessage("CHAT_STOP_TYPING")
+  async onChatStopTyping(
+    socket: Socket,
+    payload?: {
+      conversationId?: string;
+    },
+  ): Promise<void> {
+    try {
+      const senderId = this.requireUser(socket);
+      const conversationId = payload?.conversationId;
+      if (!conversationId) {
+        return;
+      }
+      this.stopTyping(conversationId, senderId);
+    } catch (error) {
+      this.error(socket, error);
+    }
+  }
+
+  /**
+   * Mark [senderId] as typing in [conversationId] and notify only the other
+   * participant. Replaces any existing entry for the conversation so rapid
+   * re-typing resets the expiry instead of stacking notifications.
+   */
+  private startTyping(
+    conversationId: string,
+    senderId: string,
+    recipientId: string,
+  ): void {
+    this.stopTypingLocked(conversationId);
+
+    const timer = setTimeout(() => {
+      this.typing.delete(conversationId);
+      // Server-side expiry: the stop event was lost, so tell the recipient.
+      void this.events.sendToUser(recipientId, "CHAT_STOP_TYPING", {
+        conversationId,
+        senderId,
+        recipientId,
+        at: Date.now(),
+        expired: true,
+      });
+    }, RealtimeGateway.TYPING_TTL_MS);
+
+    this.typing.set(conversationId, {
+      senderId,
+      recipientId,
+      timer,
+    });
+
+    // Notify only the other participant.
+    void this.events.sendToUser(recipientId, "CHAT_TYPING", {
+      conversationId,
+      senderId,
+      recipientId,
+      at: Date.now(),
+    });
+  }
+
+  private stopTyping(
+    conversationId: string,
+    senderId: string,
+  ): void {
+    const entry = this.typing.get(conversationId);
+    if (!entry) return;
+    // The entry was created only after validating sender membership, so a
+    // matching entry implicitly authorizes this stop.
+    this.stopTypingLocked(conversationId);
+
+    void this.events.sendToUser(entry.recipientId, "CHAT_STOP_TYPING", {
+      conversationId,
+      senderId: entry.senderId,
+      recipientId: entry.recipientId,
+      at: Date.now(),
+    });
+  }
+
+  private stopTypingLocked(conversationId: string): void {
+    const entry = this.typing.get(conversationId);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    this.typing.delete(conversationId);
+  }
+
+  /** Clear every typing entry owned by [userId] (e.g. on socket disconnect). */
+  private clearTypingForUser(userId: string): void {
+    for (const [conversationId, entry] of this.typing) {
+      if (entry.senderId !== userId) continue;
+      clearTimeout(entry.timer);
+      this.typing.delete(conversationId);
+      void this.events.sendToUser(entry.recipientId, "CHAT_STOP_TYPING", {
+        conversationId,
+        senderId: userId,
+        recipientId: entry.recipientId,
+        at: Date.now(),
+      });
     }
   }
 

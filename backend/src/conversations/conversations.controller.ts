@@ -9,6 +9,7 @@ import {
   Post,
   Query,
   DefaultValuePipe,
+  Patch,
 } from '@nestjs/common';
 
 import { ConversationsService } from './conversations.service';
@@ -24,7 +25,7 @@ import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 export class ConversationsController {
   constructor(
     private readonly conversationsService: ConversationsService,
-  ) {}
+  ) { }
 
   /**
    * Create a conversation with an accepted friend,
@@ -43,6 +44,31 @@ export class ConversationsController {
       dto.friendId,
     );
   }
+
+
+  @Post('messages/:messageId/delivered')
+  markDelivered(
+    @CurrentUser('id') userId: string,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+  ) {
+    return this.conversationsService.markMessageDelivered(
+      userId,
+      messageId,
+    );
+  }
+
+  @Patch(':conversationId/read')
+  markAsRead(
+    @CurrentUser('id') userId: string,
+    @Param('conversationId', ParseUUIDPipe) conversationId: string,
+  ) {
+    return this.conversationsService.markConversationAsRead(
+      userId,
+      conversationId,
+    );
+  }
+
+
 
   /**
    * Get all conversations for the logged-in user.

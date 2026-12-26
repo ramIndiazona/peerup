@@ -184,51 +184,56 @@ class _MatchHomeScreenState extends State<MatchHomeScreen> {
                     const SizedBox(width: 16),
 
                     // Go Premium
-                    Container(
-                      height: 28,
+                    InkWell(
+                      onTap: () => context.push(AppRoutes.premium),
+                      child: Container(
+                        height: 28,
 
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
 
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFD28B).withValues(alpha: 0.10),
-
-                        borderRadius: BorderRadius.circular(25),
-
-                        border: Border.all(
+                        decoration: BoxDecoration(
                           color: const Color(
                             0xFFFFD28B,
-                          ).withValues(alpha: 0.30),
+                          ).withValues(alpha: 0.10),
 
-                          width: 1.5,
-                        ),
-                      ),
+                          borderRadius: BorderRadius.circular(25),
 
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                          border: Border.all(
+                            color: const Color(
+                              0xFFFFD28B,
+                            ).withValues(alpha: 0.30),
 
-                        children: [
-                          Icon(
-                            Icons.workspace_premium_outlined,
-
-                            size: 14,
-
-                            color: const Color(0xFFFFD28B),
+                            width: 1.5,
                           ),
+                        ),
 
-                          const SizedBox(width: 5),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
 
-                          Text(
-                            'Go Premium',
+                          children: [
+                            Icon(
+                              Icons.workspace_premium_outlined,
 
-                            style: TextStyle(
-                              fontSize: 10,
-
-                              fontWeight: FontWeight.w600,
+                              size: 14,
 
                               color: const Color(0xFFFFD28B),
                             ),
-                          ),
-                        ],
+
+                            const SizedBox(width: 5),
+
+                            Text(
+                              'Go Premium',
+
+                              style: TextStyle(
+                                fontSize: 10,
+
+                                fontWeight: FontWeight.w600,
+
+                                color: const Color(0xFFFFD28B),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
 

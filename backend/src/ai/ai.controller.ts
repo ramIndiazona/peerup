@@ -56,30 +56,28 @@ export class AIController {
     private readonly characters: AICharactersService,
   ) { }
 
+
+
+
   // @Get('characters')
-  // @ApiOperation({ summary: 'List AI characters (premium hidden unless subscribed)' })
-  // async charactersList(@CurrentUser('id') _userId: string, @Query('premium') premium?: string) 
-  // {
-  //   const includePremium = premium === 'true';
-  //   return { success: true, characters: await this.characters.list(includePremium)
-
-  //    };
+  // @ApiOperation({ summary: 'List AI characters' })
+  // async charactersList(@CurrentUser('id') userId: string) {
+  //   return {
+  //     success: true,
+  //     characters: await this.characters.list({ userId }),
+  //   };
   // }
-
 
   @Get('characters')
   @ApiOperation({ summary: 'List all AI characters' })
-  async charactersList(@CurrentUser('id') _userId: string) {
+  async charactersList() {
     return {
       success: true,
       characters: await this.characters.list(),
     };
   }
-  // @Get('scenarios')
-  // @ApiOperation({ summary: 'AI scenario categories' })
-  // scenarios() {
-  //   return { success: true, scenarios: this.characters.scenarios() };
-  // }
+
+
 
   @Get('scenarios')
   @ApiOperation({ summary: 'AI scenario categories' })

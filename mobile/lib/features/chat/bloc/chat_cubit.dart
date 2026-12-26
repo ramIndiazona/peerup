@@ -22,6 +22,7 @@ class ChatState extends Equatable {
     this.connected = false,
     this.hasMore = false,
     this.loadingOlder = false,
+    this.typingUserId,
   });
 
   final ChatStatus status;
@@ -42,6 +43,10 @@ class ChatState extends Equatable {
   /// True while an older history page is being fetched.
   final bool loadingOlder;
 
+  /// Id of the participant currently typing in the active conversation, or
+  /// null when nobody is typing.
+  final String? typingUserId;
+
   bool get isInitial => status == ChatStatus.initial;
   bool get isLoading => status == ChatStatus.loading;
   bool get isLoaded => status == ChatStatus.loaded;
@@ -57,6 +62,8 @@ class ChatState extends Equatable {
     bool? connected,
     bool? hasMore,
     bool? loadingOlder,
+    String? typingUserId,
+    bool clearTypingUserId = false,
     bool clearError = false,
   }) {
     return ChatState(
@@ -68,6 +75,8 @@ class ChatState extends Equatable {
       connected: connected ?? this.connected,
       hasMore: hasMore ?? this.hasMore,
       loadingOlder: loadingOlder ?? this.loadingOlder,
+      typingUserId:
+          clearTypingUserId ? null : (typingUserId ?? this.typingUserId),
     );
   }
 
@@ -81,6 +90,7 @@ class ChatState extends Equatable {
     connected,
     hasMore,
     loadingOlder,
+    typingUserId,
   ];
 }
 
@@ -107,6 +117,9 @@ class ChatCubit extends Cubit<ChatState> {
     final bus = _socket;
     if (bus != null) {
       bus.subscribe(messageEvent);
+      bus.subscribe(messageReceiptEvent);
+      bus.subscribe(typingEvent);
+      bus.subscribe(typingStopEvent);
       _eventsSub = bus.serverEvents.listen(_onServerEvent);
       _connectionSub = bus.connectionStateStream.listen(_onConnection);
       _connected = bus.connectionState == RealtimeConnectionState.connected;
@@ -118,6 +131,19 @@ class ChatCubit extends Cubit<ChatState> {
   /// (`ConversationsService.sendMessage`). Delivered to both the sender and
   /// the recipient as a raw message object.
   static const String messageEvent = 'CHAT_MESSAGE';
+
+  /// Event name emitted by the NestJS backend when a message is marked
+  /// delivered or a conversation is marked read. Sent to the original sender
+  /// so their ticks can be updated (see [Conversation] receipt flow).
+  static const String messageReceiptEvent = 'MESSAGE_RECEIPT';
+
+  /// Event name emitted by the backend when the conversation partner starts
+  /// typing. Delivered only to the other participant.
+  static const String typingEvent = 'CHAT_TYPING';
+
+  /// Event name emitted by the backend when the conversation partner stops
+  /// typing. Delivered only to the other participant.
+  static const String typingStopEvent = 'CHAT_STOP_TYPING';
 
   /// Page size used for the initial load and for "load earlier messages".
   static const int pageSize = 50;
@@ -132,6 +158,13 @@ class ChatCubit extends Cubit<ChatState> {
 
   bool _connected = false;
   int _localSeq = 0;
+
+  /// Message ids for which a delivery receipt has already been acknowledged
+  /// with the backend, preventing duplicate `markMessageDelivered` calls.
+  final Set<String> _deliveryAcked = {};
+
+  /// Guard against overlapping conversation read requests.
+  bool _readInFlight = false;
 
   String? get currentUserId => _currentUserId;
 
@@ -272,7 +305,202 @@ class ChatCubit extends Cubit<ChatState> {
     emit(state.copyWith(messages: next));
   }
 
+  /// Mark incoming messages in the current conversation as read.
+  ///
+  /// Safe to call repeatedly: it is a no-op when there are no unread incoming
+  /// messages, and overlapping requests are collapsed by [_readInFlight].
+  /// Updates local receipt state so the tick indicators change immediately.
+  Future<void> markRead() async {
+    final conversationId = state.conversationId;
+    if (conversationId == null || _currentUserId == null) return;
+    if (_readInFlight) return;
+
+    final unread = state.messages
+        .where((m) => m.senderId != _currentUserId && !m.isRead)
+        .toList();
+    if (unread.isEmpty) return;
+
+    _readInFlight = true;
+    try {
+      await _repo.markConversationAsRead(conversationId);
+      if (isClosed) return;
+
+      // Apply the read timestamp locally so the UI reflects it immediately.
+      // The backend also pushes MESSAGE_RECEIPT to the sender(s), which this
+      // cubit reconciles via [_onMessageReceipt] (never overwrites newer data).
+      final now = DateTime.now();
+      final unreadIds = unread.map((m) => m.id).toSet();
+      final updated = state.messages.map((m) {
+        if (!unreadIds.contains(m.id)) return m;
+        return m.copyWith(readAt: now, deliveredAt: m.deliveredAt ?? now);
+      }).toList();
+
+      if (!_messagesEqual(state.messages, updated)) {
+        emit(state.copyWith(messages: updated));
+      }
+    } catch (e) {
+      debugPrint('[CHAT] mark conversation as read failed: $e');
+    } finally {
+      _readInFlight = false;
+    }
+  }
+
+  /// Acknowledge delivery of a single incoming message to the backend.
+  ///
+  /// Called only for messages received from the peer in the active
+  /// conversation. Duplicates are suppressed by [_deliveryAcked]; network
+  /// failures are logged but never surface to the user.
+  Future<void> _deliver(String messageId) async {
+    if (messageId.isEmpty || _deliveryAcked.contains(messageId)) return;
+    _deliveryAcked.add(messageId);
+    try {
+      await _repo.markMessageDelivered(messageId);
+    } catch (e) {
+      debugPrint('[CHAT] delivery ack failed for $messageId: $e');
+    }
+  }
+
+  /// Handle a `MESSAGE_RECEIPT` socket event.
+  ///
+  /// Supports both single-message receipts (`messageId` + `deliveredAt` /
+  /// `readAt`) and conversation read updates (`messageIds`). Never overwrites
+  /// a newer local receipt state with an older event.
+  void _onMessageReceipt(RealtimeRawEvent event) {
+    final data = event.data;
+
+    final collected = <String>{};
+    final single = data['messageId'];
+    if (single is String && single.isNotEmpty) collected.add(single);
+    final list = data['messageIds'];
+    if (list is List) {
+      for (final entry in list) {
+        if (entry is String && entry.isNotEmpty) collected.add(entry);
+      }
+    }
+    if (collected.isEmpty) return;
+
+    final deliveredAt = _parseTimestamp(data['deliveredAt']);
+    final readAt = _parseTimestamp(data['readAt']);
+    final status = data['status'] as String?;
+
+    final updated = state.messages.map((m) {
+      if (!collected.contains(m.id)) return m;
+      return _applyReceipt(
+        message: m,
+        status: status,
+        deliveredAt: deliveredAt,
+        readAt: readAt,
+      );
+    }).toList();
+
+    if (!_messagesEqual(state.messages, updated)) {
+      emit(state.copyWith(messages: updated));
+    }
+  }
+
+  /// Handle an incoming `CHAT_TYPING` socket event.
+  ///
+  /// Only the friend's typing in the active conversation is surfaced; the
+  /// user's own typing and events for other conversations are ignored.
+  void _onTyping(RealtimeRawEvent event) {
+    final data = event.data;
+    final senderId = data['senderId'];
+    if (senderId is! String || senderId.isEmpty) return;
+    if (senderId == _currentUserId) return;
+
+    final activeId = state.conversationId;
+    if (activeId == null || data['conversationId'] != activeId) return;
+    if (senderId != friendId) return;
+
+    if (isClosed) return;
+    emit(state.copyWith(typingUserId: senderId));
+  }
+
+  /// Handle an incoming `CHAT_STOP_TYPING` socket event.
+  void _onStopTyping(RealtimeRawEvent event) {
+    final data = event.data;
+    final senderId = data['senderId'];
+    if (senderId is! String || senderId.isEmpty) return;
+
+    final activeId = state.conversationId;
+    if (activeId == null || data['conversationId'] != activeId) return;
+    if (senderId != friendId) return;
+
+    if (isClosed) return;
+    if (state.typingUserId == senderId) {
+      emit(state.copyWith(clearTypingUserId: true));
+    }
+  }
+
+  /// Apply a single receipt event to [message] without regressing its state.
+  ChatMessage _applyReceipt({
+    required ChatMessage message,
+    String? status,
+    DateTime? deliveredAt,
+    DateTime? readAt,
+  }) {
+    DateTime? newDelivered = message.deliveredAt;
+    DateTime? newRead = message.readAt;
+
+    if (readAt != null) {
+      if (newRead == null || readAt.isAfter(newRead)) newRead = readAt;
+      // A read message is also considered delivered.
+      if (deliveredAt != null) {
+        if (newDelivered == null || deliveredAt.isAfter(newDelivered)) {
+          newDelivered = deliveredAt;
+        }
+      } else {
+        newDelivered ??= newRead;
+      }
+    } else if (deliveredAt != null || status == 'DELIVERED') {
+      final d = deliveredAt ?? DateTime.now();
+      if (newDelivered == null || d.isAfter(newDelivered)) {
+        newDelivered = d;
+      }
+    }
+
+    if (newDelivered == message.deliveredAt &&
+        newRead == message.readAt) {
+      return message;
+    }
+    return message.copyWith(deliveredAt: newDelivered, readAt: newRead);
+  }
+
+  /// Safely parse a timestamp that may be an ISO-8601 string, a DateTime, or
+  /// null. Missing/unparseable values become null rather than throwing.
+  DateTime? _parseTimestamp(dynamic value) {
+    if (value == null) return null;
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
+  /// True when two message lists have identical ids and receipt timestamps.
+  bool _messagesEqual(List<ChatMessage> a, List<ChatMessage> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id ||
+          a[i].deliveredAt != b[i].deliveredAt ||
+          a[i].readAt != b[i].readAt) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   void _onServerEvent(RealtimeRawEvent event) {
+    if (event.name == messageReceiptEvent) {
+      _onMessageReceipt(event);
+      return;
+    }
+    if (event.name == typingEvent) {
+      _onTyping(event);
+      return;
+    }
+    if (event.name == typingStopEvent) {
+      _onStopTyping(event);
+      return;
+    }
     if (event.name != messageEvent) return;
 
     final raw = event.data['message'] ?? event.data;
@@ -303,6 +531,13 @@ class ChatCubit extends Cubit<ChatState> {
     final peerMatches =
         message.senderId == friendId || message.senderId == _currentUserId;
     if (!peerMatches) return;
+
+    // A message received from the peer is delivered to this device. Acknowledge
+    // delivery with the backend so the sender's ticks can be updated. Never
+    // acknowledge our own messages, and never acknowledge twice for the same id.
+    if (_currentUserId != null && message.senderId != _currentUserId) {
+      unawaited(_deliver(message.id));
+    }
 
     final merged = _merge([message]);
     if (merged.length == state.messages.length &&
@@ -377,6 +612,9 @@ class ChatCubit extends Cubit<ChatState> {
   @override
   Future<void> close() async {
     _socket?.unsubscribe(messageEvent);
+    _socket?.unsubscribe(messageReceiptEvent);
+    _socket?.unsubscribe(typingEvent);
+    _socket?.unsubscribe(typingStopEvent);
     await _eventsSub?.cancel();
     await _connectionSub?.cancel();
     return super.close();

@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.peerup.peerup"
+    namespace = "com.app.peervo"
 
     compileSdk = 36
     ndkVersion = "27.0.12077973"
@@ -20,7 +20,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.peerup.peerup"
+        applicationId = "com.app.peervo"
 
         minSdk = 24
         targetSdk = flutter.targetSdkVersion

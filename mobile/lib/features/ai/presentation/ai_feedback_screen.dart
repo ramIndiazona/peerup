@@ -108,7 +108,8 @@ class AIFeedbackScreen extends StatelessWidget {
             label: 'Done',
             onPressed: () {
               context.read<AISessionCubit>().reset();
-              context.go(AppRoutes.homeAi);
+              context.go(AppRoutes.homeMatch);
+              // AppRoutes.homeMatch
             },
           ),
         ),

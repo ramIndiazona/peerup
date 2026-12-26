@@ -1489,6 +1489,40 @@ class RealtimeSocketService implements RealtimeEventBus {
   }
 
   // ============================================================
+  // CHAT TYPING
+  // ============================================================
+
+  void sendTyping(String conversationId) {
+    if (!isAuthenticated) {
+      debugPrint(
+        '[CHAT] CHAT_TYPING ignored - socket not authenticated',
+      );
+      return;
+    }
+
+    debugPrint(
+      '[CHAT] CHAT_TYPING conversation=$conversationId',
+    );
+
+    _emit('CHAT_TYPING', {'conversationId': conversationId});
+  }
+
+  void sendStopTyping(String conversationId) {
+    if (!isAuthenticated) {
+      debugPrint(
+        '[CHAT] CHAT_STOP_TYPING ignored - socket not authenticated',
+      );
+      return;
+    }
+
+    debugPrint(
+      '[CHAT] CHAT_STOP_TYPING conversation=$conversationId',
+    );
+
+    _emit('CHAT_STOP_TYPING', {'conversationId': conversationId});
+  }
+
+  // ============================================================
   // EMIT
   // ============================================================
 

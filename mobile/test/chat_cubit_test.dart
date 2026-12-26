@@ -218,6 +218,149 @@ void main() {
     await bus.dispose();
   });
 
+  test('subscribes to typing events on the shared socket', () async {
+    final bus = FakeRealtimeBus();
+    final socketCubit = ChatCubit(
+      repo: ChatRepository(api),
+      friendId: 'peer',
+      socket: bus,
+      currentUserId: 'me',
+    );
+    await socketCubit.open();
+
+    expect(bus.subscribed, contains('CHAT_TYPING'));
+    expect(bus.subscribed, contains('CHAT_STOP_TYPING'));
+
+    await socketCubit.close();
+    expect(bus.unsubscribed, contains('CHAT_TYPING'));
+    expect(bus.unsubscribed, contains('CHAT_STOP_TYPING'));
+    await bus.dispose();
+  });
+
+  test('a CHAT_TYPING event from the friend sets typing state', () async {
+    final bus = FakeRealtimeBus();
+    final socketCubit = ChatCubit(
+      repo: ChatRepository(api),
+      friendId: 'peer',
+      socket: bus,
+      currentUserId: 'me',
+    );
+    await socketCubit.open();
+
+    bus.emit('CHAT_TYPING', {
+      'conversationId': 'c1',
+      'senderId': 'peer',
+    });
+    await flushStreams();
+
+    expect(socketCubit.state.typingUserId, 'peer');
+
+    await socketCubit.close();
+    await bus.dispose();
+  });
+
+  test('a CHAT_TYPING event for another conversation is ignored', () async {
+    final bus = FakeRealtimeBus();
+    final socketCubit = ChatCubit(
+      repo: ChatRepository(api),
+      friendId: 'peer',
+      socket: bus,
+      currentUserId: 'me',
+    );
+    await socketCubit.open();
+
+    bus.emit('CHAT_TYPING', {
+      'conversationId': 'c-other',
+      'senderId': 'peer',
+    });
+    await flushStreams();
+
+    expect(socketCubit.state.typingUserId, isNull);
+
+    await socketCubit.close();
+    await bus.dispose();
+  });
+
+  test('a CHAT_TYPING event from the current user is ignored', () async {
+    final bus = FakeRealtimeBus();
+    final socketCubit = ChatCubit(
+      repo: ChatRepository(api),
+      friendId: 'peer',
+      socket: bus,
+      currentUserId: 'me',
+    );
+    await socketCubit.open();
+
+    bus.emit('CHAT_TYPING', {
+      'conversationId': 'c1',
+      'senderId': 'me',
+    });
+    await flushStreams();
+
+    expect(socketCubit.state.typingUserId, isNull);
+
+    await socketCubit.close();
+    await bus.dispose();
+  });
+
+  test('a CHAT_STOP_TYPING event clears the typing state', () async {
+    final bus = FakeRealtimeBus();
+    final socketCubit = ChatCubit(
+      repo: ChatRepository(api),
+      friendId: 'peer',
+      socket: bus,
+      currentUserId: 'me',
+    );
+    await socketCubit.open();
+
+    bus.emit('CHAT_TYPING', {
+      'conversationId': 'c1',
+      'senderId': 'peer',
+    });
+    await flushStreams();
+    expect(socketCubit.state.typingUserId, 'peer');
+
+    bus.emit('CHAT_STOP_TYPING', {
+      'conversationId': 'c1',
+      'senderId': 'peer',
+    });
+    await flushStreams();
+
+    expect(socketCubit.state.typingUserId, isNull);
+
+    await socketCubit.close();
+    await bus.dispose();
+  });
+
+  test('a CHAT_STOP_TYPING event for another conversation does not clear typing', () async {
+    final bus = FakeRealtimeBus();
+    final socketCubit = ChatCubit(
+      repo: ChatRepository(api),
+      friendId: 'peer',
+      socket: bus,
+      currentUserId: 'me',
+    );
+    await socketCubit.open();
+
+    bus.emit('CHAT_TYPING', {
+      'conversationId': 'c1',
+      'senderId': 'peer',
+    });
+    await flushStreams();
+    expect(socketCubit.state.typingUserId, 'peer');
+
+    bus.emit('CHAT_STOP_TYPING', {
+      'conversationId': 'c-other',
+      'senderId': 'peer',
+    });
+    await flushStreams();
+
+    expect(socketCubit.state.typingUserId, 'peer');
+
+    await socketCubit.close();
+    await bus.dispose();
+  });
+
   test('reloadHistory merges missed messages after reconnect', () async {
     await cubit.open();
 

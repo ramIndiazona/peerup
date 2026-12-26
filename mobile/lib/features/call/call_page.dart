@@ -1347,22 +1347,25 @@ class _CallDurationProgressState extends State<_CallDurationProgress>
   final List<String> _times = const ['2mins', '5 mins', '15 mins', '30 mins'];
 
   @override
-  void initState() {
+  void initState() 
+  {
+    
     super.initState();
-
-    _trophyAnimation = AnimationController(
+   _trophyAnimation = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1000),
     );
-
     _checkMilestone(widget.elapsedSeconds);
+
   }
 
   @override
-  void didUpdateWidget(covariant _CallDurationProgress oldWidget) {
+  void didUpdateWidget(covariant _CallDurationProgress oldWidget) 
+  {
     super.didUpdateWidget(oldWidget);
 
-    if (oldWidget.elapsedSeconds != widget.elapsedSeconds) {
+    if (oldWidget.elapsedSeconds != widget.elapsedSeconds)
+     {
       _checkMilestone(widget.elapsedSeconds);
     }
   }

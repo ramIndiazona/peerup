@@ -48,6 +48,12 @@ class APIURL {
   static const String conversations = 'conversations';
   static String conversationMessages(String conversationId) =>
       'conversations/$conversationId/messages';
+  /// POST `conversations/messages/:messageId/delivered` — mark a single
+  /// incoming message as delivered (called by the recipient).
+  static String messageDelivered(String messageId) =>
+      'conversations/messages/$messageId/delivered';
+  /// PATCH `conversations/:conversationId/read` — mark all incoming messages
+  /// in a conversation as read (called by the recipient when the chat is open).
   static String conversationRead(String conversationId) =>
       'conversations/$conversationId/read';
 

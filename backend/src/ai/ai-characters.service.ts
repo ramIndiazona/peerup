@@ -56,17 +56,24 @@ import { PrismaService } from '../prisma/prisma.service';
 
 import { notFound } from '../common/errors/api.exception';
 
+import { SubscriptionPlan } from '@prisma/client';
+
+import { UsageService } from '../subscriptions/usage.service';
+
 @Injectable()
 export class AICharactersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly usage: UsageService,
+  ) { }
 
-  // Return ALL AI characters
-  async list() {
-    return this.prisma.aICharacter.findMany({
-      orderBy: [
-        { isPremium: 'asc' },
-        { name: 'asc' },
-      ],
+  async list({ userId }: { userId?: string } = {}) {
+    const characters = await this.prisma.aICharacter.findMany({
+      orderBy:
+        [
+          { isPremium: 'asc' },
+          { name: 'asc' },
+        ],
 
       select: {
         id: true,
@@ -79,9 +86,18 @@ export class AICharactersService {
         isActive: true,
       },
     });
+
+    if (userId) {
+      const plan = await this.usage.getPlan(userId);
+      if (plan !== SubscriptionPlan.PREMIUM) {
+        return characters.filter((c) => !c.isPremium);
+      }
+    }
+
+    return characters;
   }
 
-  async getActive(id: string) {
+  async getActive(id: string, { userId }: { userId?: string } = {}) {
     const character = await this.prisma.aICharacter.findFirst({
       where: {
         id,
@@ -97,6 +113,17 @@ export class AICharactersService {
         'CHARACTER_NOT_FOUND',
         'AI character not found',
       );
+    }
+
+    // Free users must not access premium characters directly.
+    if (userId && character.isPremium) {
+      const plan = await this.usage.getPlan(userId);
+      if (plan !== SubscriptionPlan.PREMIUM) {
+        throw notFound(
+          'CHARACTER_NOT_FOUND',
+          'AI character not found',
+        );
+      }
     }
 
     return character;

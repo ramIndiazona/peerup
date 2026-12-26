@@ -1,3 +1,18 @@
+/// Delivery / read status of a message.
+///
+/// Only computed for messages sent by the logged-in user; incoming messages
+/// never show ticks on the sender's own bubble.
+enum MessageReceiptStatus {
+  /// Optimistic local echo awaiting confirmation from the backend.
+  sending,
+  /// Persisted by the server but not yet acknowledged as delivered.
+  sent,
+  /// Recipient's device has received the message (`deliveredAt` set).
+  delivered,
+  /// Recipient has read the conversation (`readAt` set).
+  read,
+}
+
 /// One persisted chat message.
 ///
 /// Mirrors the Prisma `Message` row written by the NestJS
@@ -11,6 +26,7 @@ class ChatMessage {
     required this.content,
     required this.createdAt,
     this.readAt,
+    this.deliveredAt,
     this.pending = false,
     this.failed = false,
   });
@@ -21,6 +37,7 @@ class ChatMessage {
   final String content;
   final DateTime createdAt;
   final DateTime? readAt;
+  final DateTime? deliveredAt;
 
   /// True while an optimistic local echo has not yet been confirmed by the
   /// backend. Never treated as delivered until the server row arrives.
@@ -32,7 +49,28 @@ class ChatMessage {
 
   bool get isRead => readAt != null;
 
-  ChatMessage copyWith({DateTime? readAt, bool? pending, bool? failed}) {
+  bool get isDelivered => deliveredAt != null;
+
+  /// WhatsApp-style receipt status derived from `readAt` / `deliveredAt`.
+  ///
+  /// Logic:
+  ///   * `readAt != null`        → READ
+  ///   * `deliveredAt != null`   → DELIVERED
+  ///   * `pending` (local echo)  → SENDING
+  ///   * otherwise               → SENT
+  MessageReceiptStatus get receiptStatus {
+    if (pending) return MessageReceiptStatus.sending;
+    if (readAt != null) return MessageReceiptStatus.read;
+    if (deliveredAt != null) return MessageReceiptStatus.delivered;
+    return MessageReceiptStatus.sent;
+  }
+
+  ChatMessage copyWith({
+    DateTime? readAt,
+    DateTime? deliveredAt,
+    bool? pending,
+    bool? failed,
+  }) {
     return ChatMessage(
       id: id,
       conversationId: conversationId,
@@ -40,6 +78,7 @@ class ChatMessage {
       content: content,
       createdAt: createdAt,
       readAt: readAt ?? this.readAt,
+      deliveredAt: deliveredAt ?? this.deliveredAt,
       pending: pending ?? this.pending,
       failed: failed ?? this.failed,
     );
@@ -50,6 +89,7 @@ class ChatMessage {
     String? fallbackConversationId,
   }) {
     final content = json['content'] ?? json['text'] ?? '';
+    final deliveredRaw = json['deliveredAt'];
     return ChatMessage(
       id: (json['id'] ?? '').toString(),
       conversationId:
@@ -63,6 +103,9 @@ class ChatMessage {
           json['readAt'] is String
               ? DateTime.tryParse(json['readAt'] as String)
               : null,
+      deliveredAt: deliveredRaw is String
+          ? DateTime.tryParse(deliveredRaw)
+          : null,
     );
   }
 }

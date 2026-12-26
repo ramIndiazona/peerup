@@ -34,7 +34,15 @@ class _PremiumScreenState extends State<PremiumScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Premium')),
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios),
+          onPressed: () {
+            context.pop();
+          },
+        ),
+        title: const Text('Premium'),
+      ),
       body: BlocBuilder<PremiumCubit, PremiumState>(
         builder: (context, state) {
           final status = state.status.value;
@@ -144,13 +152,52 @@ class _PremiumScreenState extends State<PremiumScreen> {
                   label: const Text('Upgrade to Premium'),
                 )
               else
-                TextButton(
-                  onPressed: () async {
-                    await context.read<PremiumCubit>().cancel();
-                  },
-                  child: const Text(
-                    'Cancel subscription',
-                    style: TextStyle(color: AppColors.danger),
+                Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(color: AppColors.danger),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: TextButton(
+                    onPressed: () async {
+                      final shouldCancel = await showDialog<bool>(
+                        context: context,
+                        builder: (dialogContext) {
+                          return AlertDialog(
+                            title: const Text('Cancel subscription?'),
+                            content: const Text(
+                              'Are you sure you want to cancel your subscription? '
+                              'You may lose access to premium features.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () {
+                                  Navigator.of(dialogContext).pop(false);
+                                },
+                                child: const Text('Keep subscription'),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  Navigator.of(dialogContext).pop(true);
+                                },
+                                child: const Text(
+                                  'Cancel subscription',
+                                  style: TextStyle(color: AppColors.danger),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      );
+
+                      if (shouldCancel == true && context.mounted) {
+                        await context.read<PremiumCubit>().cancel();
+                      }
+                      //     await context.read<PremiumCubit>().cancel();
+                    },
+                    child: const Text(
+                      'Cancel subscription',
+                      style: TextStyle(color: AppColors.danger),
+                    ),
                   ),
                 ),
             ],

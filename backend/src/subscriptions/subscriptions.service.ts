@@ -320,6 +320,8 @@ import { PAYMENT_GATEWAY } from './payment.provider';
 
 import type { PaymentGateway } from './payment.provider';
 
+import { forbidden } from '../common/errors/api.exception';
+
 @Injectable()
 export class SubscriptionService {
   private readonly logger = new Logger(SubscriptionService.name);
@@ -362,6 +364,35 @@ export class SubscriptionService {
       canceledAt: sub?.canceledAt ?? null,
       features: this.featuresFor(plan),
     };
+  }
+
+  /**
+   * Centralized Premium authorization.
+   *
+   * Throws [forbidden] with code `PREMIUM_REQUIRED` when the authenticated
+   * user does not have an active, unexpired Premium subscription.
+   *
+   * This is the single server-side source of truth for Premium entitlement.
+   * Never trust subscription information supplied by the client.
+   */
+  async assertPremium(userId: string): Promise<void> {
+    const sub = await this.prisma.subscription.findUnique({
+      where: { userId },
+    });
+
+    const isPremiumActive =
+      sub?.plan === SubscriptionPlan.PREMIUM &&
+      sub.status === SubscriptionStatus.ACTIVE &&
+      sub.renewsAt !== null &&
+      sub.renewsAt !== undefined &&
+      sub.renewsAt > new Date();
+
+    if (!isPremiumActive) {
+      throw forbidden(
+        'PREMIUM_REQUIRED',
+        'An active Premium subscription is required to use this AI feature.',
+      );
+    }
   }
 
   /**

@@ -35,9 +35,16 @@ import '../../models/chat.dart';
 ///      201 { "id","conversationId","senderId","content","messageType",
 ///            "createdAt","readAt" }
 ///
+///   4. Mark a single incoming message as delivered (recipient only)
+//      POST /conversations/messages/:messageId/delivered
+///
+///   5. Mark all incoming messages in a conversation as read (recipient only)
+//      PATCH /conversations/:conversationId/read
+///
 /// Real-time delivery is on the shared socket as `CHAT_MESSAGE` with the same
-/// message object as the payload (see ChatCubit). Sending is done over HTTP so
-/// the server assigns the canonical id and the same id de-duplicates the echo.
+/// message object as the payload (see ChatCubit). Receipt updates arrive on
+/// the shared socket as `MESSAGE_RECEIPT`. Sending is done over HTTP so the
+/// server assigns the canonical id and the same id de-duplicates the echo.
 
 class ChatRepository {
   ChatRepository(this._api);
@@ -100,6 +107,22 @@ class ChatRepository {
       );
     }
     return ChatMessage.fromJson(map, fallbackConversationId: conversationId);
+  }
+
+  /// Mark a single incoming message as delivered to the recipient.
+  ///
+  /// Called by the receiver when a `CHAT_MESSAGE` socket event arrives.
+  /// Idempotent on the server; safe to call once per message id.
+  Future<void> markMessageDelivered(String messageId) async {
+    await _api.post(APIURL.messageDelivered(messageId));
+  }
+
+  /// Mark all unread incoming messages in [conversationId] as read.
+  ///
+  /// Called by the recipient when the conversation is opened or viewed while
+  /// active. Returns once the server has persisted the read timestamps.
+  Future<void> markConversationAsRead(String conversationId) async {
+    await _api.patch(APIURL.conversationRead(conversationId));
   }
 
   Map<String, dynamic> _asMap(dynamic data, {String? listKey}) {

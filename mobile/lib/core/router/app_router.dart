@@ -35,6 +35,7 @@ import '../../features/profile/presentation/public_profile_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/subscription/bloc/subscription_bloc.dart';
 import '../../features/subscription/presentation/subscription_screen.dart';
+import '../../core/subscription/premium_access_guard.dart';
 import '../config/app_routes.dart';
 
 class AppRouter {
@@ -49,7 +50,7 @@ class AppRouter {
     return GoRouter(
       initialLocation: AppRoutes.splash,
 
-      redirect: (context, state) {
+      redirect: (context, state) async {
         final auth = authCubit.state;
 
         final status = auth.status;
@@ -100,7 +101,13 @@ class AppRouter {
           return AppRoutes.onboarding;
         }
 
-        return null;
+        // --------------------------------------------------
+        // 6. PREMIUM REQUIRED FOR AI FEATURES
+        // --------------------------------------------------
+        // Ordinary user-to-user voice calling and all other free features
+        // are intentionally NOT guarded here.
+        final guard = context.read<PremiumAccessGuard>();
+        return await guard.redirectIfPremiumRequired(location);
       },
 
       routes: [
